@@ -1,42 +1,50 @@
-import os
-import re
-import tempfile
+from datetime import datetime
 import asyncio
-from flask import Flask, request, jsonify, Response
 import edge_tts
+from flask import Flask, jsonify, request, send_file
 
 app = Flask(__name__)
-PRIMARY_VOICE = "hi-IN-SwaraNeural"
+VOICE = "hi-IN-SwaraNeural"
+AUDIO_FILE = "/tmp/reply.mp3"
 
-def _clean_for_tts(text: str) -> str:
-    t = re.sub(r'https?://\S+|www\.\S+', '', text or '')
-    t = re.sub(r'[_/\\*#`~|<>()\[\]{}"]', ' ', t)
-    t = re.sub(r'[^\u0900-\u097Fa-zA-Z0-9\s,.?!\'-]', '', t)
-    return " ".join(t.split()).strip()
 
-async def _make_hindi_mp3(text: str, out_path: str):
-    comm = edge_tts.Communicate(text, PRIMARY_VOICE, rate="+2%")
-    await comm.save(out_path)
+async def generate_tts(text: str, output_path: str):
+    communicate = edge_tts.Communicate(text, VOICE)
+    await communicate.save(output_path)
 
-@app.route('/api/chat', methods=['POST'])
-def chat_endpoint():
-    data = request.json or {}
-    user_msg = (data.get('message') or '').strip()
+
+@app.route("/api/chat", methods=["POST"])
+def chat():
+    data = request.get_json(silent=True) or {}
+    user_msg = str(data.get("message", "")).strip()
+
     if not user_msg:
-        return jsonify({"reply": "Bolo jaan, kya karna hai?"})
-    reply = f"Aapne kaha: {user_msg}. Server online hai."
+        return jsonify({"reply": "Bolo Akash, main sun rahi hoon."})
+
+    lower_msg = user_msg.lower()
+
+    if any(w in lower_msg for w in ["namaste", "hello", "hi", "kaise ho", "kya haal"]):
+        reply = "Namaste Akash! Main bilkul tayyar hoon. Batao aaj kya madad karoon?"
+    elif "tum kaun" in lower_msg or "naam kya" in lower_msg:
+        reply = "Main Anisha hoon, tumhari AI assistant."
+    elif "time" in lower_msg or "samay" in lower_msg:
+        now_str = datetime.utcnow().strftime("%H:%M UTC")
+        reply = f"Server time abhi {now_str} hai."
+    else:
+        reply = f"Maine suna: {user_msg}. Tumhari baat samajh aa gayi Akash."
+
     return jsonify({"reply": reply})
 
-@app.route('/api/tts', methods=['GET'])
-def tts_endpoint():
-    text = request.args.get('text', '')
-    clean_t = _clean_for_tts(text) or "Haan jaan, bolo."
-    tmp_mp3 = os.path.join(tempfile.gettempdir(), f"anisha_mob_{abs(hash(clean_t)) % 100000}.mp3")
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    loop.run_until_complete(_make_hindi_mp3(clean_t, tmp_mp3))
-    return Response(open(tmp_mp3, "rb"), mimetype="audio/mpeg")
 
-if __name__ == '__main__':
-    port = int(os.environ.get("PORT", 5000))
-    app.run(host='0.0.0.0', port=port)
+@app.route("/api/tts", methods=["GET"])
+def tts():
+    text = request.args.get("text", "Namaste Akash").strip()
+    if not text:
+        text = "Namaste Akash"
+
+    asyncio.run(generate_tts(text, AUDIO_FILE))
+    return send_file(AUDIO_FILE, mimetype="audio/mpeg")
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=10000)
